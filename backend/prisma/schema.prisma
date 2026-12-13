@@ -1,0 +1,85 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum EmailStatus {
+  scheduled
+  processing
+  sent
+  failed
+}
+
+model User {
+  id              String           @id @default(cuid())
+  googleId        String           @unique
+  name            String
+  email           String           @unique
+  avatar          String?
+  createdAt       DateTime         @default(now())
+  batches         Batch[]
+  emails          Email[]
+  slackConnection SlackConnection?
+}
+
+model Sender {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  host      String
+  port      Int
+  user      String
+  pass      String
+  createdAt DateTime @default(now())
+  emails    Email[]
+}
+
+model Batch {
+  id             String   @id @default(cuid())
+  userId         String
+  subject        String
+  body           String
+  startTime      DateTime
+  delayBetweenMs Int
+  hourlyLimit    Int
+  createdAt      DateTime @default(now())
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  emails         Email[]
+}
+
+model Email {
+  id          String      @id @default(cuid())
+  batchId     String
+  userId      String
+  senderId    String
+  to          String
+  subject     String
+  body        String
+  status      EmailStatus @default(scheduled)
+  scheduledAt DateTime
+  sentAt      DateTime?
+  previewUrl  String?
+  error       String?
+  attempts    Int         @default(0)
+  createdAt   DateTime    @default(now())
+
+  batch  Batch  @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sender Sender @relation(fields: [senderId], references: [id])
+
+  @@index([userId, status, scheduledAt])
+  @@index([status, scheduledAt])
+}
+
+model SlackConnection {
+  id         String   @id @default(cuid())
+  userId     String   @unique
+  webhookUrl String
+  channel    String
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
