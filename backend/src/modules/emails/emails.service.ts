@@ -1,10 +1,16 @@
 import { EmailStatus } from '@prisma/client';
 import { z } from 'zod';
-import { EMAILS_INDEX, elastic, indexEmailDoc } from '../../lib/elastic';
+import {
+  EMAILS_INDEX,
+  ensureEmailsIndex,
+  getElasticClient,
+  indexEmailDoc,
+} from '../../lib/elastic';
 import { logger } from '../../lib/logger';
 import { prisma } from '../../lib/prisma';
 import { AppError } from '../../middleware/errorHandler';
-import { enqueueEmailsInChunks } from '../../queue/emailQueue';
+import { enqueueEmailsInChunks, getEmailQueue } from '../../queue/emailQueue';
+import { ensureSendersSeeded } from '../senders/senders.service';
 import { ScheduleEmailsInput } from './emails.schema';
 
 const emailValidator = z.string().email();
@@ -39,7 +45,14 @@ export function normalizeAndValidateRecipients(rawRecipients: string[]): string[
 
 export async function scheduleEmailBatch(userId: string, input: ScheduleEmailsInput) {
   const recipients = normalizeAndValidateRecipients(input.recipients);
-  const senders = await prisma.sender.findMany({ orderBy: { createdAt: 'asc' } });
+  // Ensure Redis/BullMQ is configured before creating DB rows.
+  getEmailQueue();
+
+  let senders = await prisma.sender.findMany({ orderBy: { createdAt: 'asc' } });
+  if (senders.length === 0) {
+    await ensureSendersSeeded();
+    senders = await prisma.sender.findMany({ orderBy: { createdAt: 'asc' } });
+  }
   if (senders.length === 0) {
     throw new AppError(500, 'NO_SENDERS', 'No sender accounts configured');
   }
@@ -77,21 +90,25 @@ export async function scheduleEmailBatch(userId: string, input: ScheduleEmailsIn
   );
 
   // Index into Elasticsearch in the background; failures are logged, not fatal
-  Promise.all(
-    createdEmails.map((e) =>
-      indexEmailDoc({
-        id: e.id,
-        to: e.to,
-        subject: e.subject,
-        body: e.body,
-        status: e.status,
-        scheduledAt: e.scheduledAt.toISOString(),
-        sentAt: null,
-        senderId: e.senderId,
-        userId: e.userId,
-      }).catch((err) => logger.warn({ err, emailId: e.id }, 'ES index failed'))
+  ensureEmailsIndex()
+    .then(() =>
+      Promise.all(
+        createdEmails.map((e) =>
+          indexEmailDoc({
+            id: e.id,
+            to: e.to,
+            subject: e.subject,
+            body: e.body,
+            status: e.status,
+            scheduledAt: e.scheduledAt.toISOString(),
+            sentAt: null,
+            senderId: e.senderId,
+            userId: e.userId,
+          }).catch((err) => logger.warn({ err, emailId: e.id }, 'ES index failed'))
+        )
+      )
     )
-  ).catch(() => {});
+    .catch(() => {});
 
   return { count: createdEmails.length, batchId: createdEmails[0]?.batchId };
 }
@@ -132,30 +149,79 @@ export async function listUserEmails(
   return { items, total, page, limit };
 }
 
-export async function searchUserEmails(userId: string, query: string, page: number, limit: number) {
-  const result = await elastic.search({
-    index: EMAILS_INDEX,
-    from: (page - 1) * limit,
-    size: limit,
-    query: {
-      bool: {
-        must: [
-          {
-            multi_match: {
-              query,
-              fields: ['to', 'subject', 'body'],
-              fuzziness: 'AUTO',
-            },
-          },
-        ],
-        filter: [{ term: { userId } }],
+async function searchUserEmailsPostgres(
+  userId: string,
+  query: string,
+  page: number,
+  limit: number
+) {
+  const where = {
+    userId,
+    OR: [
+      { to: { contains: query, mode: 'insensitive' as const } },
+      { subject: { contains: query, mode: 'insensitive' as const } },
+      { body: { contains: query, mode: 'insensitive' as const } },
+    ],
+  };
+
+  const [items, total] = await Promise.all([
+    prisma.email.findMany({
+      where,
+      orderBy: { scheduledAt: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+      select: {
+        id: true,
+        to: true,
+        subject: true,
+        body: true,
+        status: true,
+        scheduledAt: true,
+        sentAt: true,
+        previewUrl: true,
+        error: true,
       },
-    },
-  });
+    }),
+    prisma.email.count({ where }),
+  ]);
 
-  const hits = result.hits.hits.map((h) => h._source);
-  const total =
-    typeof result.hits.total === 'number' ? result.hits.total : result.hits.total?.value ?? 0;
+  return { items, total, page, limit };
+}
 
-  return { items: hits, total, page, limit };
+export async function searchUserEmails(userId: string, query: string, page: number, limit: number) {
+  const client = getElasticClient();
+  if (!client) {
+    return searchUserEmailsPostgres(userId, query, page, limit);
+  }
+
+  try {
+    const result = await client.search({
+      index: EMAILS_INDEX,
+      from: (page - 1) * limit,
+      size: limit,
+      query: {
+        bool: {
+          must: [
+            {
+              multi_match: {
+                query,
+                fields: ['to', 'subject', 'body'],
+                fuzziness: 'AUTO',
+              },
+            },
+          ],
+          filter: [{ term: { userId } }],
+        },
+      },
+    });
+
+    const hits = result.hits.hits.map((h) => h._source);
+    const total =
+      typeof result.hits.total === 'number' ? result.hits.total : result.hits.total?.value ?? 0;
+
+    return { items: hits, total, page, limit };
+  } catch (err) {
+    logger.warn({ err }, 'Elasticsearch search failed; falling back to Postgres');
+    return searchUserEmailsPostgres(userId, query, page, limit);
+  }
 }

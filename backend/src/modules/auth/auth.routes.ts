@@ -1,6 +1,9 @@
 import { Router } from 'express';
 import { env } from '../../config/env';
+import { logger } from '../../lib/logger';
+import { resolveCallbackUrl, resolveFrontendUrl } from '../../lib/requestOrigin';
 import { AUTH_COOKIE_NAME, requireAuth, signAuthToken } from '../../middleware/auth';
+import { AppError } from '../../middleware/errorHandler';
 import {
   getGoogleAuthUrl,
   getUserById,
@@ -10,22 +13,35 @@ import {
 
 export const authRouter = Router();
 
-authRouter.get('/google', (_req, res) => {
-  res.redirect(getGoogleAuthUrl());
+authRouter.get('/google', (req, res, next) => {
+  try {
+    const redirectUri = resolveCallbackUrl(req, env.GOOGLE_REDIRECT_URI, '/auth/google/callback');
+    res.redirect(getGoogleAuthUrl(redirectUri));
+  } catch (err) {
+    next(err);
+  }
 });
 
-authRouter.get('/google/callback', async (req, res, next) => {
+authRouter.get('/google/callback', async (req, res) => {
+  const frontendUrl = resolveFrontendUrl(req);
   try {
+    const oauthError = req.query.error as string | undefined;
+    if (oauthError) {
+      res.redirect(`${frontendUrl}/login?error=${encodeURIComponent(oauthError)}`);
+      return;
+    }
+
     const code = req.query.code as string | undefined;
     const state = req.query.state as string | undefined;
 
     if (!code || !state) {
-      res.redirect(`${env.FRONTEND_URL}/login?error=oauth_missing_params`);
+      res.redirect(`${frontendUrl}/login?error=oauth_missing_params`);
       return;
     }
 
     verifyOAuthState(state);
-    const user = await handleGoogleCallback(code);
+    const redirectUri = resolveCallbackUrl(req, env.GOOGLE_REDIRECT_URI, '/auth/google/callback');
+    const user = await handleGoogleCallback(code, redirectUri);
 
     const token = signAuthToken({
       userId: user.id,
@@ -36,13 +52,16 @@ authRouter.get('/google/callback', async (req, res, next) => {
     res.cookie(AUTH_COOKIE_NAME, token, {
       httpOnly: true,
       sameSite: 'lax',
-      secure: env.NODE_ENV === 'production',
+      secure: req.secure || env.NODE_ENV === 'production',
       maxAge: 7 * 24 * 60 * 60 * 1000,
     });
 
-    res.redirect(`${env.FRONTEND_URL}/dashboard`);
+    res.redirect(`${frontendUrl}/dashboard`);
   } catch (err) {
-    next(err);
+    logger.error({ err }, 'Google OAuth callback failed');
+    const message =
+      err instanceof AppError ? err.message : 'Google login failed. Please try again.';
+    res.redirect(`${frontendUrl}/login?error=${encodeURIComponent(message)}`);
   }
 });
 
@@ -59,11 +78,11 @@ authRouter.get('/me', requireAuth, async (req, res, next) => {
   }
 });
 
-authRouter.post('/logout', (_req, res) => {
+authRouter.post('/logout', (req, res) => {
   res.clearCookie(AUTH_COOKIE_NAME, {
     httpOnly: true,
     sameSite: 'lax',
-    secure: env.NODE_ENV === 'production',
+    secure: req.secure || env.NODE_ENV === 'production',
   });
   res.json({ ok: true });
 });

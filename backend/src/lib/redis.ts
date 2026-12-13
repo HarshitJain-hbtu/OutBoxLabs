@@ -1,5 +1,6 @@
 import Redis, { RedisOptions } from 'ioredis';
 import { env } from '../config/env';
+import { AppError } from '../middleware/errorHandler';
 import { logger } from './logger';
 
 export function buildRedisOptions(urlStr: string): RedisOptions {
@@ -19,17 +20,53 @@ export function buildRedisOptions(urlStr: string): RedisOptions {
   };
 }
 
-export const redisConnectionOptions: RedisOptions = buildRedisOptions(env.REDIS_URL);
+let cachedOptions: RedisOptions | null | undefined;
 
-export const redis = new Redis(redisConnectionOptions);
+export function getRedisConnectionOptions(): RedisOptions | null {
+  if (cachedOptions !== undefined) return cachedOptions;
+  if (!env.REDIS_URL) {
+    cachedOptions = null;
+    return null;
+  }
+  try {
+    cachedOptions = buildRedisOptions(env.REDIS_URL);
+    return cachedOptions;
+  } catch (err) {
+    logger.warn({ err }, 'Invalid REDIS_URL configuration');
+    cachedOptions = null;
+    return null;
+  }
+}
 
-redis.on('error', (err) => {
-  logger.error({ err: err.message }, 'Redis connection error');
-});
+export function isRedisConfigured(): boolean {
+  return getRedisConnectionOptions() !== null;
+}
+
+let redisInstance: Redis | null = null;
+
+export function getRedis(): Redis {
+  if (redisInstance) return redisInstance;
+  const options = getRedisConnectionOptions();
+  if (!options) {
+    throw new AppError(503, 'REDIS_NOT_CONFIGURED', 'REDIS_URL is not configured or invalid');
+  }
+  redisInstance = new Redis(options);
+  redisInstance.on('error', (err) => {
+    logger.error({ err: err.message }, 'Redis connection error');
+  });
+  return redisInstance;
+}
+
+export async function closeRedis(): Promise<void> {
+  if (redisInstance) {
+    await redisInstance.quit();
+    redisInstance = null;
+  }
+}
 
 export async function checkRedisEvictionPolicy(): Promise<void> {
   try {
-    const res = (await redis.config('GET', 'maxmemory-policy')) as string[];
+    const res = (await getRedis().config('GET', 'maxmemory-policy')) as string[];
     const policy = Array.isArray(res) ? res[1] : undefined;
     if (policy && policy !== 'noeviction') {
       logger.warn(

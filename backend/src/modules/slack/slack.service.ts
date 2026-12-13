@@ -2,7 +2,7 @@ import jwt from 'jsonwebtoken';
 import { env } from '../../config/env';
 import { logger } from '../../lib/logger';
 import { prisma } from '../../lib/prisma';
-import { redis } from '../../lib/redis';
+import { getRedis } from '../../lib/redis';
 import { AppError } from '../../middleware/errorHandler';
 
 interface SlackOAuthResponse {
@@ -14,12 +14,29 @@ interface SlackOAuthResponse {
   };
 }
 
-export function getSlackConnectUrl(userId: string): string {
+function assertSlackConfigured(): void {
+  if (!env.SLACK_CLIENT_ID || !env.SLACK_CLIENT_SECRET) {
+    throw new AppError(
+      503,
+      'SLACK_NOT_CONFIGURED',
+      'SLACK_CLIENT_ID and SLACK_CLIENT_SECRET must be configured'
+    );
+  }
+}
+
+export function getSlackConnectUrl(
+  userId: string,
+  redirectUri: string = env.SLACK_REDIRECT_URI
+): string {
+  assertSlackConfigured();
+  if (!redirectUri) {
+    throw new AppError(503, 'SLACK_NOT_CONFIGURED', 'SLACK_REDIRECT_URI must be configured');
+  }
   const state = jwt.sign({ userId }, env.JWT_SECRET, { expiresIn: '10m' });
   const params = new URLSearchParams({
     client_id: env.SLACK_CLIENT_ID,
     scope: 'incoming-webhook',
-    redirect_uri: env.SLACK_REDIRECT_URI,
+    redirect_uri: redirectUri,
     state,
   });
   return `https://slack.com/oauth/v2/authorize?${params.toString()}`;
@@ -34,7 +51,12 @@ export function verifySlackState(state: string): string {
   }
 }
 
-export async function exchangeSlackCode(userId: string, code: string) {
+export async function exchangeSlackCode(
+  userId: string,
+  code: string,
+  redirectUri: string = env.SLACK_REDIRECT_URI
+) {
+  assertSlackConfigured();
   const res = await fetch('https://slack.com/api/oauth.v2.access', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -42,7 +64,7 @@ export async function exchangeSlackCode(userId: string, code: string) {
       client_id: env.SLACK_CLIENT_ID,
       client_secret: env.SLACK_CLIENT_SECRET,
       code,
-      redirect_uri: env.SLACK_REDIRECT_URI,
+      redirect_uri: redirectUri,
     }),
   });
 
@@ -93,7 +115,7 @@ export async function notifySlackRateLimit(params: {
     if (!conn) return;
 
     const notifyKey = `slack:notified:${params.senderId}:${params.hourWindow}`;
-    const acquired = await redis.set(notifyKey, '1', 'EX', 3600, 'NX');
+    const acquired = await getRedis().set(notifyKey, '1', 'EX', 3600, 'NX');
     if (!acquired) return;
 
     const text = `Rate limit reached for sender ${params.senderEmail} (${params.limit}/hr). Remaining emails rolled over to ${params.nextWindow.toISOString()}.`;

@@ -1,5 +1,26 @@
-export const API_URL =
-  import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:4000' : '');
+function resolveApiUrl(): string {
+  const configured = (import.meta.env.VITE_API_URL ?? '').trim().replace(/\/+$/, '');
+  if (configured) {
+    if (typeof window !== 'undefined') {
+      const pageHost = window.location.hostname;
+      const isLocalPage = pageHost === 'localhost' || pageHost === '127.0.0.1';
+      try {
+        const apiHost = new URL(configured).hostname;
+        const isLocalApi = apiHost === 'localhost' || apiHost === '127.0.0.1';
+        // Guard against a localhost VITE_API_URL accidentally baked into a deployed build.
+        if (!isLocalPage && isLocalApi) {
+          return '';
+        }
+      } catch {
+        // Non-absolute path like "/api" is fine as-is.
+      }
+    }
+    return configured;
+  }
+  return import.meta.env.DEV ? 'http://localhost:4000' : '';
+}
+
+export const API_URL = resolveApiUrl();
 
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {

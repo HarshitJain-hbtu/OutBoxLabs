@@ -1,6 +1,6 @@
 import { env } from '../../config/env';
 import { logger } from '../../lib/logger';
-import { redis } from '../../lib/redis';
+import { getRedis } from '../../lib/redis';
 import { HOURLY_LIMIT_LUA } from './hourlyLimit.lua';
 
 const seenBatchLimits = new Map<string, number>();
@@ -41,7 +41,7 @@ export async function tryConsumeHourlyQuota(
   }
   seenBatchLimits.set(key, hourlyLimit);
 
-  const result = (await redis.eval(
+  const result = (await getRedis().eval(
     HOURLY_LIMIT_LUA,
     1,
     key,
@@ -61,9 +61,9 @@ export async function computeRolloverTarget(
   hourlyLimit: number
 ): Promise<Date> {
   const rolloverKey = `rollover:${senderId}:${currentWindow}`;
-  const rank = await redis.incr(rolloverKey);
+  const rank = await getRedis().incr(rolloverKey);
   if (rank === 1) {
-    await redis.expire(rolloverKey, 48 * 3600);
+    await getRedis().expire(rolloverKey, 48 * 3600);
   }
 
   const idx = rank - 1;
@@ -79,6 +79,6 @@ export async function computeRolloverTarget(
 
 export async function getSenderCurrentHourUsage(senderId: string): Promise<number> {
   const key = getRateLimitKey(senderId);
-  const val = await redis.get(key);
+  const val = await getRedis().get(key);
   return val ? Number(val) : 0;
 }

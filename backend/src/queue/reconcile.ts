@@ -1,7 +1,7 @@
 import { EmailStatus } from '@prisma/client';
 import { logger } from '../lib/logger';
 import { prisma } from '../lib/prisma';
-import { emailQueue, enqueueEmailsInChunks } from './emailQueue';
+import { enqueueEmailsInChunks, getEmailQueue } from './emailQueue';
 
 export async function reconcile(): Promise<void> {
   const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
@@ -25,6 +25,7 @@ export async function reconcile(): Promise<void> {
     orderBy: { scheduledAt: 'asc' },
   });
 
+  const emailQueue = getEmailQueue();
   const missing: Array<{ id: string; scheduledAt: Date }> = [];
   for (const email of pendingEmails) {
     const existing = await emailQueue.getJob(email.id);

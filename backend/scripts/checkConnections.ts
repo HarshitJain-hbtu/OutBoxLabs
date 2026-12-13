@@ -1,7 +1,7 @@
 import '../src/config/env';
-import { elastic } from '../src/lib/elastic';
+import { getElasticClient } from '../src/lib/elastic';
 import { prisma } from '../src/lib/prisma';
-import { redis } from '../src/lib/redis';
+import { closeRedis, getRedis } from '../src/lib/redis';
 
 async function check() {
   let failed = false;
@@ -22,7 +22,7 @@ async function check() {
   }
 
   try {
-    const pong = await redis.ping();
+    const pong = await getRedis().ping();
     console.log(`Redis: ${pong === 'PONG' ? 'OK' : 'FAIL'}`);
   } catch (err) {
     failed = true;
@@ -30,14 +30,19 @@ async function check() {
   }
 
   try {
-    await elastic.ping();
-    console.log('Elasticsearch: OK');
+    const elastic = getElasticClient();
+    if (!elastic) {
+      console.log('Elasticsearch: SKIPPED (not configured)');
+    } else {
+      await elastic.ping();
+      console.log('Elasticsearch: OK');
+    }
   } catch (err) {
     failed = true;
     console.error('Elasticsearch: FAIL -', err instanceof Error ? err.message : err);
   }
 
-  await redis.quit();
+  await closeRedis();
   await prisma.$disconnect();
   process.exit(failed ? 1 : 0);
 }

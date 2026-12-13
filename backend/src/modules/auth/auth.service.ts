@@ -16,13 +16,27 @@ interface GoogleUserInfo {
   picture?: string;
 }
 
-export function getGoogleAuthUrl(): string {
+function assertGoogleAuthConfigured(): void {
+  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
+    throw new AppError(
+      503,
+      'OAUTH_NOT_CONFIGURED',
+      'GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be configured'
+    );
+  }
+  if (!env.JWT_SECRET || env.JWT_SECRET.length < 16) {
+    throw new AppError(503, 'AUTH_NOT_CONFIGURED', 'JWT_SECRET must be configured');
+  }
+}
+
+export function getGoogleAuthUrl(redirectUri: string = env.GOOGLE_REDIRECT_URI): string {
+  assertGoogleAuthConfigured();
   const state = jwt.sign({ nonce: crypto.randomBytes(16).toString('hex') }, env.JWT_SECRET, {
     expiresIn: '10m',
   });
   const params = new URLSearchParams({
     client_id: env.GOOGLE_CLIENT_ID,
-    redirect_uri: env.GOOGLE_REDIRECT_URI,
+    redirect_uri: redirectUri,
     response_type: 'code',
     scope: 'openid email profile',
     access_type: 'online',
@@ -33,6 +47,7 @@ export function getGoogleAuthUrl(): string {
 }
 
 export function verifyOAuthState(state: string): void {
+  assertGoogleAuthConfigured();
   try {
     jwt.verify(state, env.JWT_SECRET);
   } catch {
@@ -40,7 +55,12 @@ export function verifyOAuthState(state: string): void {
   }
 }
 
-export async function handleGoogleCallback(code: string) {
+export async function handleGoogleCallback(
+  code: string,
+  redirectUri: string = env.GOOGLE_REDIRECT_URI
+) {
+  assertGoogleAuthConfigured();
+
   const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -48,7 +68,7 @@ export async function handleGoogleCallback(code: string) {
       code,
       client_id: env.GOOGLE_CLIENT_ID,
       client_secret: env.GOOGLE_CLIENT_SECRET,
-      redirect_uri: env.GOOGLE_REDIRECT_URI,
+      redirect_uri: redirectUri,
       grant_type: 'authorization_code',
     }),
   });
@@ -68,11 +88,23 @@ export async function handleGoogleCallback(code: string) {
 
   const profile = (await userRes.json()) as GoogleUserInfo;
 
+  const existingByGoogle = await prisma.user.findUnique({ where: { googleId: profile.sub } });
+  if (existingByGoogle) {
+    return prisma.user.update({
+      where: { id: existingByGoogle.id },
+      data: {
+        name: profile.name,
+        email: profile.email,
+        avatar: profile.picture ?? null,
+      },
+    });
+  }
+
   return prisma.user.upsert({
-    where: { googleId: profile.sub },
+    where: { email: profile.email },
     update: {
+      googleId: profile.sub,
       name: profile.name,
-      email: profile.email,
       avatar: profile.picture ?? null,
     },
     create: {

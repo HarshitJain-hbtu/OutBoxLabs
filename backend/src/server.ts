@@ -1,14 +1,15 @@
 import { createApp } from './app';
-import { env } from './config/env';
+import { assertServerEnv, env } from './config/env';
 import { ensureEmailsIndex } from './lib/elastic';
 import { logger } from './lib/logger';
 import { prisma } from './lib/prisma';
-import { checkRedisEvictionPolicy, redis } from './lib/redis';
+import { checkRedisEvictionPolicy, closeRedis } from './lib/redis';
 import { ensureSendersSeeded } from './modules/senders/senders.service';
-import { emailQueue } from './queue/emailQueue';
+import { closeEmailQueue } from './queue/emailQueue';
 import { reconcile } from './queue/reconcile';
 
 async function main() {
+  assertServerEnv(true);
   await checkRedisEvictionPolicy();
   await ensureEmailsIndex();
   await ensureSendersSeeded();
@@ -22,8 +23,8 @@ async function main() {
   const shutdown = async () => {
     logger.info('Shutting down API server');
     server.close();
-    await emailQueue.close();
-    await redis.quit();
+    await closeEmailQueue();
+    await closeRedis();
     await prisma.$disconnect();
     process.exit(0);
   };

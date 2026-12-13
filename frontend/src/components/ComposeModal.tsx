@@ -1,4 +1,4 @@
-import { ChangeEvent, FormEvent, useMemo, useState } from 'react';
+import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from 'react';
 import { scheduleEmails } from '../api/emails';
 import { parseEmailsText } from '../utils/parseEmails';
 import { Button } from './ui/Button';
@@ -29,6 +29,12 @@ export function ComposeModal({ open, onClose, onSuccess, onError }: ComposeModal
   const [delaySeconds, setDelaySeconds] = useState('2');
   const [hourlyLimit, setHourlyLimit] = useState('100');
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setStartTime(defaultStartTimeLocal());
+    }
+  }, [open]);
 
   const parsed = useMemo(() => parseEmailsText(rawRecipients), [rawRecipients]);
 

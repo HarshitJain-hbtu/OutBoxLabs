@@ -1,9 +1,9 @@
 import { env } from '../src/config/env';
 import { prisma } from '../src/lib/prisma';
-import { redis } from '../src/lib/redis';
+import { closeRedis } from '../src/lib/redis';
 import { scheduleEmailBatch } from '../src/modules/emails/emails.service';
 import { ensureSendersSeeded } from '../src/modules/senders/senders.service';
-import { emailQueue } from '../src/queue/emailQueue';
+import { closeEmailQueue } from '../src/queue/emailQueue';
 
 async function main() {
   await ensureSendersSeeded();
@@ -35,8 +35,8 @@ async function main() {
   });
 
   console.log('Scheduled load test batch:', result);
-  await emailQueue.close();
-  await redis.quit();
+  await closeEmailQueue();
+  await closeRedis();
   await prisma.$disconnect();
 }
 

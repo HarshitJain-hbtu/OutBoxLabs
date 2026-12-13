@@ -6,7 +6,7 @@ import { logger } from '../lib/logger';
 import { sendWithSender } from '../lib/mailer';
 import { prisma } from '../lib/prisma';
 import { EMAIL_QUEUE_NAME, EmailJobData } from '../lib/queue';
-import { redisConnectionOptions } from '../lib/redis';
+import { getRedisConnectionOptions } from '../lib/redis';
 import {
   computeRolloverTarget,
   getNextHourWindowStart,
@@ -15,6 +15,11 @@ import {
 import { notifySlackRateLimit } from '../modules/slack/slack.service';
 
 export function createEmailWorker(): Worker<EmailJobData> {
+  const connection = getRedisConnectionOptions();
+  if (!connection) {
+    throw new Error('REDIS_URL is required to start the email worker');
+  }
+
   const worker = new Worker<EmailJobData>(
     EMAIL_QUEUE_NAME,
     async (job: Job<EmailJobData>, token?: string) => {
@@ -115,7 +120,7 @@ export function createEmailWorker(): Worker<EmailJobData> {
       }
     },
     {
-      connection: redisConnectionOptions,
+      connection,
       concurrency: env.WORKER_CONCURRENCY,
       limiter: {
         max: 1,
