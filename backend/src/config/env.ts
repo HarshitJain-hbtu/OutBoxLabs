@@ -2,8 +2,10 @@ import path from 'path';
 import dotenv from 'dotenv';
 import { z } from 'zod';
 
-dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
-dotenv.config();
+if (!process.env.VERCEL) {
+  dotenv.config({ path: path.resolve(process.cwd(), '../.env') });
+  dotenv.config();
+}
 
 function vercelOrigin(): string | undefined {
   const host = process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL;

@@ -1,6 +1,3 @@
-import { createBullBoard } from '@bull-board/api';
-import { BullMQAdapter } from '@bull-board/api/bullMQAdapter';
-import { ExpressAdapter } from '@bull-board/express';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express, { RequestHandler } from 'express';
@@ -85,7 +82,7 @@ export function createApp() {
   });
 
   let bullBoardRouter: RequestHandler | null = null;
-  app.use('/admin/queues', requireAuth, (req, res, next) => {
+  app.use('/admin/queues', requireAuth, async (req, res, next) => {
     if (!isRedisConfigured()) {
       res.status(503).json({
         error: {
@@ -95,17 +92,26 @@ export function createApp() {
       });
       return;
     }
-    if (!bullBoardRouter) {
-      const serverAdapter = new ExpressAdapter();
-      serverAdapter.setBasePath('/admin/queues');
-      createBullBoard({
-        queues: [new BullMQAdapter(getEmailQueue())],
-        serverAdapter,
-      });
-      const router: RequestHandler = serverAdapter.getRouter();
-      bullBoardRouter = router;
+    try {
+      if (!bullBoardRouter) {
+        const [{ createBullBoard }, { BullMQAdapter }, { ExpressAdapter }] = await Promise.all([
+          import('@bull-board/api'),
+          import('@bull-board/api/bullMQAdapter'),
+          import('@bull-board/express'),
+        ]);
+        const serverAdapter = new ExpressAdapter();
+        serverAdapter.setBasePath('/admin/queues');
+        createBullBoard({
+          queues: [new BullMQAdapter(getEmailQueue())],
+          serverAdapter,
+        });
+        const router: RequestHandler = serverAdapter.getRouter();
+        bullBoardRouter = router;
+      }
+      bullBoardRouter(req, res, next);
+    } catch (err) {
+      next(err);
     }
-    bullBoardRouter(req, res, next);
   });
 
   app.use(errorHandler);
