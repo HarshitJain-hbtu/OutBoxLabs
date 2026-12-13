@@ -1,62 +1,32 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "services": {
-    "backend": {
-      "root": "backend",
-      "framework": "express",
-      "entrypoint": "src/index.ts",
-      "buildCommand": "npx prisma generate && npm run build"
-    },
-    "frontend": {
-      "root": "frontend",
-      "framework": "vite"
+  "installCommand": "npm install --include=dev --prefix backend && npm install --include=dev --prefix frontend",
+  "buildCommand": "cd backend && npx prisma generate && npm run build && cd ../frontend && npm run build",
+  "outputDirectory": "frontend/dist",
+  "functions": {
+    "api/index.js": {
+      "includeFiles": "backend/node_modules/.prisma/**"
     }
   },
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": {
-        "service": "backend"
-      }
+      "destination": "/api/index"
     },
     {
       "source": "/auth/(.*)",
-      "destination": {
-        "service": "backend"
-      }
+      "destination": "/api/index"
     },
     {
       "source": "/admin/queues(.*)",
-      "destination": {
-        "service": "backend"
-      }
+      "destination": "/api/index"
     },
     {
       "source": "/health",
-      "destination": {
-        "service": "backend"
-      }
+      "destination": "/api/index"
     },
     {
-      "source": "/assets/(.*)",
-      "destination": {
-        "service": "frontend"
-      }
-    },
-    {
-      "source": "/index.html",
-      "destination": {
-        "service": "frontend"
-      }
-    },
-    {
-      "source": "/",
-      "destination": {
-        "service": "frontend"
-      }
-    },
-    {
-      "source": "/(.*)",
+      "source": "/((?!api/|auth/|admin/queues|health$|assets/).*)",
       "destination": "/index.html"
     }
   ]
