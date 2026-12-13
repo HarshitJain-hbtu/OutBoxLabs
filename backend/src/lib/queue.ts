@@ -1,5 +1,6 @@
 import { Queue } from 'bullmq';
 import { AppError } from '../middleware/errorHandler';
+import { logger } from './logger';
 import { getRedisConnectionOptions } from './redis';
 
 export const EMAIL_QUEUE_NAME = 'email-send-queue';
@@ -14,7 +15,7 @@ export function createEmailQueue(): Queue<EmailJobData> {
     throw new AppError(503, 'REDIS_NOT_CONFIGURED', 'REDIS_URL is not configured or invalid');
   }
 
-  return new Queue<EmailJobData>(EMAIL_QUEUE_NAME, {
+  const queue = new Queue<EmailJobData>(EMAIL_QUEUE_NAME, {
     connection,
     defaultJobOptions: {
       attempts: 3,
@@ -26,4 +27,10 @@ export function createEmailQueue(): Queue<EmailJobData> {
       removeOnFail: { age: 86400 },
     },
   });
+
+  queue.on('error', (err) => {
+    logger.error({ err: err.message }, 'BullMQ queue error');
+  });
+
+  return queue;
 }

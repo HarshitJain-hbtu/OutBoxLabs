@@ -17,7 +17,16 @@ function resolveApiUrl(): string {
     }
     return configured;
   }
-  return import.meta.env.DEV ? 'http://localhost:4000' : '';
+
+  // Only default to localhost:4000 when running the local Vite dev server in a browser.
+  if (
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') &&
+    window.location.port !== '4000'
+  ) {
+    return 'http://localhost:4000';
+  }
+  return '';
 }
 
 export const API_URL = resolveApiUrl();

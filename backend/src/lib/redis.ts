@@ -13,6 +13,7 @@ export function buildRedisOptions(urlStr: string): RedisOptions {
     username: url.username ? decodeURIComponent(url.username) : undefined,
     password: url.password ? decodeURIComponent(url.password) : undefined,
     maxRetriesPerRequest: null,
+    connectTimeout: 5000,
     tls: useTls ? {} : undefined,
     retryStrategy(times: number) {
       return Math.min(times * 200, 5000);

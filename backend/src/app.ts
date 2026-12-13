@@ -3,7 +3,7 @@ import { BullMQAdapter } from '@bull-board/api/bullMQAdapter';
 import { ExpressAdapter } from '@bull-board/express';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
-import express from 'express';
+import express, { RequestHandler } from 'express';
 import helmet from 'helmet';
 import { env, getMissingCoreEnv } from './config/env';
 import { isRedisConfigured } from './lib/redis';
@@ -84,24 +84,29 @@ export function createApp() {
     }
   });
 
-  if (isRedisConfigured()) {
-    const serverAdapter = new ExpressAdapter();
-    serverAdapter.setBasePath('/admin/queues');
-    createBullBoard({
-      queues: [new BullMQAdapter(getEmailQueue())],
-      serverAdapter,
-    });
-    app.use('/admin/queues', requireAuth, serverAdapter.getRouter());
-  } else {
-    app.use('/admin/queues', requireAuth, (_req, res) => {
+  let bullBoardRouter: RequestHandler | null = null;
+  app.use('/admin/queues', requireAuth, (req, res, next) => {
+    if (!isRedisConfigured()) {
       res.status(503).json({
         error: {
           code: 'REDIS_NOT_CONFIGURED',
           message: 'REDIS_URL is not configured or invalid',
         },
       });
-    });
-  }
+      return;
+    }
+    if (!bullBoardRouter) {
+      const serverAdapter = new ExpressAdapter();
+      serverAdapter.setBasePath('/admin/queues');
+      createBullBoard({
+        queues: [new BullMQAdapter(getEmailQueue())],
+        serverAdapter,
+      });
+      const router: RequestHandler = serverAdapter.getRouter();
+      bullBoardRouter = router;
+    }
+    bullBoardRouter(req, res, next);
+  });
 
   app.use(errorHandler);
   return app;
