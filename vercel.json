@@ -5,13 +5,11 @@
       "root": "backend",
       "framework": "express",
       "entrypoint": "src/index.ts",
-      "installCommand": "npm install --include=dev && npx prisma generate"
+      "buildCommand": "npx prisma generate"
     },
     "frontend": {
       "root": "frontend",
-      "framework": "vite",
-      "installCommand": "npm install --include=dev",
-      "buildCommand": "npm run build && node -e \"const fs=require('fs'); for (const p of ['dist/login','dist/dashboard']) { fs.mkdirSync(p,{recursive:true}); fs.copyFileSync('dist/index.html', p+'/index.html'); }\""
+      "framework": "vite"
     }
   },
   "rewrites": [
