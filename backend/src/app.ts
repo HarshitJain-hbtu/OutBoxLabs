@@ -1,6 +1,6 @@
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
-import express, { RequestHandler } from 'express';
+import express from 'express';
 import helmet from 'helmet';
 import { env, getMissingCoreEnv } from './config/env';
 import { isRedisConfigured } from './lib/redis';
@@ -10,7 +10,7 @@ import { authRouter } from './modules/auth/auth.routes';
 import { emailsRouter } from './modules/emails/emails.routes';
 import { listSendersWithUsage } from './modules/senders/senders.service';
 import { slackRouter } from './modules/slack/slack.routes';
-import { getEmailQueue } from './queue/emailQueue';
+import { queueDashboardMiddleware } from './queue/queueDashboard';
 
 export function createApp() {
   const app = express();
@@ -81,8 +81,7 @@ export function createApp() {
     }
   });
 
-  let bullBoardRouter: RequestHandler | null = null;
-  app.use('/admin/queues', requireAuth, async (req, res, next) => {
+  app.use('/admin/queues', requireAuth, (req, res, next) => {
     if (!isRedisConfigured()) {
       res.status(503).json({
         error: {
@@ -92,26 +91,7 @@ export function createApp() {
       });
       return;
     }
-    try {
-      if (!bullBoardRouter) {
-        const [{ createBullBoard }, { BullMQAdapter }, { ExpressAdapter }] = await Promise.all([
-          import('@bull-board/api'),
-          import('@bull-board/api/bullMQAdapter'),
-          import('@bull-board/express'),
-        ]);
-        const serverAdapter = new ExpressAdapter();
-        serverAdapter.setBasePath('/admin/queues');
-        createBullBoard({
-          queues: [new BullMQAdapter(getEmailQueue())],
-          serverAdapter,
-        });
-        const router: RequestHandler = serverAdapter.getRouter();
-        bullBoardRouter = router;
-      }
-      bullBoardRouter(req, res, next);
-    } catch (err) {
-      next(err);
-    }
+    queueDashboardMiddleware(req, res, next);
   });
 
   app.use(errorHandler);
